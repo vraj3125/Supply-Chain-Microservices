@@ -1,0 +1,311 @@
+import { Product } from '../models/Product.js';
+import { uploadImageCloudinary } from '../utils/imageUploader.js'
+import { publishEvent } from "../events/publisher.js";
+import { EVENT_TYPES } from "../events/eventTypes.js";
+import redis from '../config/redis.js';
+
+
+export const createProduct = async (req, res) => {
+  try {
+
+    const host = req.headers.host; 
+    // console.log(req.body)
+    const {
+      name,
+      category,
+      price,
+      unit,
+      stock,
+      minOrderQty,
+      expiryDate,
+      qualityScore,
+      bulkDiscounts,
+      origin,
+    } = req.body;
+
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Image file is required",
+      });
+    }
+
+    // Required field validation
+    const requiredFields = { name, category, price, unit, stock, minOrderQty, expiryDate, origin };
+    const missingFields = Object.entries(requiredFields)
+      .filter(([_, value]) => !value && value !== 0)
+      .map(([key]) => key);
+
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        message: `Missing required fields: ${missingFields.join(', ')}`
+      });
+    }
+
+    // Validate price and quantities
+    if (price <= 0 || stock < 0 || minOrderQty <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'Price and quantities must be positive numbers'
+      });
+    }
+
+    // Validate unit
+    const validUnits = ['kg', 'g', 'l', 'ml', 'pieces'];
+    if (!validUnits.includes(unit)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid unit. Must be one of: ' + validUnits.join(', ')
+      });
+    }
+
+    let parsedBulkDiscounts = [];
+    if (bulkDiscounts) {
+      try {
+        parsedBulkDiscounts = JSON.parse(bulkDiscounts);
+      } catch (e) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid bulkDiscounts format. Must be valid JSON."
+        });
+      }
+    }
+
+    // Validate bulk discounts if provided
+    if (parsedBulkDiscounts && parsedBulkDiscounts.length > 0) {
+      const isValidDiscounts = parsedBulkDiscounts.every(discount =>
+        discount.minQty > 0 &&
+        discount.discount > 0 &&
+        discount.discount < 100
+      );
+
+      if (!isValidDiscounts) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid bulk discount configuration'
+        });
+      }
+    }
+
+    const image = req.file;
+
+    const base64Image = `data:${image.mimetype};base64,${image.buffer.toString('base64')}`;
+    
+    const imageN = await uploadImageCloudinary(base64Image, process.env.FOLDER_NAME);
+    // Create the product object
+    const productData = {
+      name,
+      category,
+      price,
+      unit,
+      stock,
+      minOrderQty,
+      expiryDate: new Date(expiryDate),
+      qualityScore: qualityScore || 0,
+      origin,
+      bulkDiscounts: parsedBulkDiscounts || [],
+      supplier: req.user._id, // Assuming req.user is set by auth middleware
+      isExpired: new Date() > new Date(expiryDate),
+      image: imageN.secure_url
+    };
+
+    // Create and save the product
+    const product = new Product(productData);
+    await product.save();
+
+    await redis.del("products:all");
+ 
+    await publishEvent(EVENT_TYPES.PRODUCT_CREATED, {
+        productId: product._id,
+        supplierId: product.supplier,
+        name: product.name,
+        createdAt: new Date()
+      });
+    
+    return res.status(201).json({
+      success: true,
+      message: 'Product created successfully',
+      product: {
+        id: product._id,
+        ...productData,
+        createdAt: product.createdAt,
+        updatedAt: product.updatedAt
+      },
+      hostFromRequest: host
+    });
+
+
+  } catch (error) {
+    console.error('Create Product Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Error creating product'
+    });
+  }
+};
+
+
+export const updateProduct = async (req, res) => {
+  try {
+    const productId = req.params.id;
+
+    let {
+      name,
+      category,
+      price,
+      unit,
+      stock,
+      minOrderQty,
+      expiryDate,
+      qualityScore,
+      bulkDiscounts,
+      origin
+    } = req.body;
+
+    // Fetch product
+    const product = await Product.findById(productId);
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: "Product not found",
+      });
+    }
+
+    // Parse bulkDiscounts if provided
+    let parsedBulkDiscounts = product.bulkDiscounts;
+    if (bulkDiscounts) {
+      try {
+        parsedBulkDiscounts = JSON.parse(bulkDiscounts);
+      } catch (err) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid bulkDiscounts format. Must be valid JSON.",
+        });
+      }
+    }
+
+    // If image is uploaded, process via Cloudinary
+    let imageUrl = product.image;
+    if (req.file) {
+      const base64Image = `data:${req.file.mimetype};base64,${req.file.buffer.toString(
+        "base64"
+      )}`;
+      const uploaded = await uploadImageCloudinary(
+        base64Image,
+        process.env.FOLDER_NAME
+      );
+      imageUrl = uploaded.secure_url;
+    }
+
+    // Update product fields
+    product.name = name ?? product.name;
+    product.category = category ?? product.category;
+    product.price = price ?? product.price;
+    product.unit = unit ?? product.unit;
+    product.stock = stock ?? product.stock;
+    product.minOrderQty = minOrderQty ?? product.minOrderQty;
+    product.qualityScore = qualityScore ?? product.qualityScore;
+    product.origin = origin ?? product.origin;
+    product.bulkDiscounts = parsedBulkDiscounts;
+    product.expiryDate = expiryDate ? new Date(expiryDate) : product.expiryDate;
+    product.isExpired = new Date() > new Date(product.expiryDate);
+    product.image = imageUrl;
+
+    await product.save();
+
+    await redis.del(`product:${productId}`);
+    await redis.del("products:all");
+
+    return res.status(200).json({
+      success: true,
+      message: "Product updated successfully",
+      product,
+    });
+  } catch (error) {
+    console.error("Update Product Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+
+export const deleteProduct = async (req, res) => {
+  try {
+    const productId = req.params.id;
+
+    const product = await Product.findById(productId);
+    if (!product) {
+      return res.status(404).json({
+        success: false,
+        message: "Product not found",
+      });
+    }
+
+    const supplierId = product.supplier;
+
+    await Product.findByIdAndDelete(productId);
+
+    await redis.del(`product:${productId}`);
+    await redis.del("products:all");
+
+    await publishEvent(EVENT_TYPES.PRODUCT_DELETED, {
+      productId,
+      supplierId
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: "Product deleted successfully",
+      productId,
+    });
+  } catch (error) {
+    console.error("Delete Product Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+};
+
+export const getAllProducts = async (req, res) => {
+  try {
+    const host = req.headers.host;
+    const cacheKey = "products:all";
+    const cached = await redis.get(cacheKey);
+    if (cached) {
+      return res.json({ success: true,message:"Cache Hit", products: JSON.parse(cached), cached: true , hostFromRequest: host});
+    }
+
+    const products = await Product.find().lean();
+    await redis.set(cacheKey, JSON.stringify(products), "EX", 300); // 5 min
+    return res.json({ success: true, message:"Successfully fetched all products", products ,hostFromRequest: host});
+
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ success: false, message:"Error in fetching all products" });
+  }
+};
+
+export const getProductById = async (req, res) => {
+  try {
+    const host = req.headers.host;
+    const { id } = req.params;
+    const cacheKey = `product:${id}`;
+    const cached = await redis.get(cacheKey);
+    if (cached) return res.json({ success: true, message:"Cache Hit", product: JSON.parse(cached), cached: true, hostFromRequest: host });
+
+    const product = await Product.findById(id).lean();
+    if (!product) return res.status(404).json({ success: false });
+
+    await redis.set(cacheKey, JSON.stringify(product), "EX", 600);
+    return res.json({ success: true, message:"successfully fetch product by Id" ,product, hostFromRequest: host });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ success: false, message:"Error in fetching product by Id" });
+  }
+};
+
+

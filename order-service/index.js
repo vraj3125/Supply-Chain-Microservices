@@ -1,0 +1,42 @@
+import express from 'express'
+import dotenv from 'dotenv'
+import { connect } from './config/database.js';
+import cookieParser from 'cookie-parser';
+import { ApolloServer } from "@apollo/server";
+import  { expressMiddleware } from '@as-integrations/express5'
+import { typeDefs } from "./graphql/schema.js";
+import { resolvers } from "./graphql/resolver.js";
+import {authenticateUser} from './middleware/AuthMiddleware.js';
+
+dotenv.config()
+
+const app = express();
+const port = process.env.PORT || 3003;
+
+app.use(express.json());
+app.use(express.urlencoded({extended: true}));
+app.use(cookieParser());
+
+app.use(authenticateUser);
+
+connect();
+
+const server = new ApolloServer({
+  typeDefs,
+  resolvers,
+});
+
+await server.start();
+
+app.use(
+  "/graphql",
+  expressMiddleware(server, {
+    context: async ({ req }) => ({
+      user: req.user,
+    }),
+  })
+);
+
+app.listen(port,()=>{
+    console.log(`Order Service is listening on port ${port}.`);
+})

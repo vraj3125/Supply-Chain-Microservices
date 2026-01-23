@@ -1,0 +1,165 @@
+
+services:
+  mongo:
+    image: mongo:4
+    container_name: mongo-supply
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "mongo", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq-supply
+    ports:
+      - "5672:5672"    # AMQP
+      - "15672:15672"  # RabbitMQ management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    container_name: redis-supply
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+    container_name: api-gateway
+    env_file:
+      - ./api-gateway/.env
+    depends_on:
+      - user-service
+      - supplier-service
+      - product-service-1
+      - product-service-2
+      - order-service
+    ports:
+      - "3000:3000"
+    networks:
+      - backend
+
+  user-service:
+    build:
+      context: ./user-service
+    container_name: user-service
+    env_file:
+      - ./user-service/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    networks:
+      - backend
+
+  supplier-service:
+    build:
+      context: ./supplier-service
+    container_name: supplier-service
+    env_file:
+      - ./supplier-service/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3002:3002"
+    networks:
+      - backend
+
+  product-service-1:
+    build:
+      context: ./product-service
+    container_name: product-service-1
+    env_file:
+      - ./product-service/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3003:3003"
+    networks:
+      - backend
+
+  product-service-2:
+    build:
+      context: ./product-service
+    container_name: product-service-2
+    env_file:
+      - ./product-service/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3005:3003"
+    networks:
+      - backend
+
+  order-service:
+    build:
+      context: ./order-service
+    container_name: order-service
+    env_file:
+      - ./order-service/.env
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "3004:3004"
+    networks:
+      - backend
+
+volumes:
+  mongo-data:
+  rabbitmq-data:
+  redis-data:
+
+networks:
+  backend:
+    driver: bridge
