@@ -18,10 +18,10 @@ Core capabilities include:
 - Product creation and browsing  
 - Order processing  
 - Caching for performance optimization  
-- Load balancing for high availability  
+- Health-aware product-instance routing with a circuit breaker  
 - Asynchronous event handling for decoupled communication  
 
-The project integrates modern system design principles such as **rate limiting**, **load balancing**, **database-per-service**, **event-driven messaging**, **JWT-based authentication**, **GraphQL**, and **Redis caching** to build an enterprise-ready and resilient system.
+The project integrates modern system design principles such as **rate limiting**, **load balancing**, **database-per-service**, **event-driven messaging**, **JWT-based authentication**, **GraphQL**, and **Redis caching** to demonstrate service isolation, asynchronous communication, and failure handling.
 
 ---
 
@@ -38,7 +38,7 @@ Using **Docker Compose**, all services are containerized to ensure:
 - Easier deployment  
 - Independent service scaling  
 
-The system also integrates **Redis**, **RabbitMQ**, and **load balancing** to achieve high performance and responsiveness under variable workloads, resulting in a scalable and production-oriented supply chain solution.
+The system also integrates **Redis**, **RabbitMQ**, and **load balancing** to achieve high performance and responsiveness under variable workloads, while keeping operational limitations explicit.
 
 ---
 
@@ -82,7 +82,7 @@ The **Product Service** manages all product-related operations performed by supp
 
 Two instances of this service run simultaneously to achieve:
 - **Horizontal scalability**  
-- **High availability**  
+- **Horizontal product-service instances and health-aware routing**  
 - **Load balancing** via the API Gateway  
 
 Supported operations include:
@@ -242,8 +242,22 @@ All services run in isolated Docker containers, providing:
 
 The Supply Chain Management System successfully demonstrates the implementation of a modern **microservices architecture** using **Docker-based containerization**. By dividing the system into independent services and integrating load balancing, rate limiting, JWT authentication, Redis caching, and RabbitMQ messaging, the project achieves high scalability, performance, and reliability.
 
-The system meets all functional requirements and provides a secure, efficient, and production-ready solution suitable for real-world supply chain applications.
+The project demonstrates core microservice workflows and selected reliability patterns. The local MongoDB replica set is single-node and is not highly available; run the documented integration and failure tests before using this system in production.
 
 ---
 
 
+
+
+## Reliability and observability
+
+The reliability-focused implementation adds:
+- Transactional Outbox for Order Service lifecycle events, with publisher confirms and exponential retry.
+- Idempotent order creation using the GraphQL `idempotencyKey`.
+- Inventory reservation with atomic stock decrement, reservation-time pricing, and compensating release on failed order creation.
+- Saga-style inventory release on order cancellation/deletion through RabbitMQ events.
+- Durable dead-letter queues and safer consumer acknowledgements.
+- API Gateway health-aware product routing with a circuit breaker.
+- Prometheus metrics, Grafana dashboard provisioning, and OpenTelemetry traces exported through the Collector to Jaeger.
+
+See [Reliability Architecture](docs/reliability-architecture.md) for local setup, required internal service token configuration, event-delivery semantics, operational limits, and observability URLs.
