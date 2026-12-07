@@ -162,93 +162,94 @@ export const createProduct = async (req, res) => {
 
 
 export const updateProduct = async (req, res) => {
+  const productId = req.params.id;
   try {
-    const productId = req.params.id;
-
-    let {
-      name,
-      category,
-      price,
-      unit,
-      stock,
-      minOrderQty,
-      expiryDate,
-      qualityScore,
-      bulkDiscounts,
-      origin
-    } = req.body;
-
-    // Fetch product
-    const product = await Product.findById(productId);
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        message: "Product not found",
-      });
-    }
-    if (String(product.supplier) !== String(req.user._id)) {
-      return res.status(403).json({ success: false, message: "You do not own this product" });
-    }
-
-    // Parse bulkDiscounts if provided
-    let parsedBulkDiscounts = product.bulkDiscounts;
-    if (bulkDiscounts) {
+    let parsedBulkDiscounts;
+    if (req.body.bulkDiscounts) {
       try {
-        parsedBulkDiscounts = JSON.parse(bulkDiscounts);
-      } catch (err) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid bulkDiscounts format. Must be valid JSON.",
-        });
+        parsedBulkDiscounts = JSON.parse(req.body.bulkDiscounts);
+      } catch {
+        return res.status(400).json({ success: false, message: "Invalid bulkDiscounts JSON" });
       }
     }
 
-    // If image is uploaded, process via Cloudinary
-    let imageUrl = product.image;
+    let imageUrl;
     if (req.file) {
-      const base64Image = `data:${req.file.mimetype};base64,${req.file.buffer.toString(
-        "base64"
-      )}`;
-      const uploaded = await uploadImageCloudinary(
-        base64Image,
-        process.env.FOLDER_NAME
-      );
+      const base64Image = `data:${req.file.mimetype};base64,${req.file.buffer.toString("base64")}`;
+      const uploaded = await uploadImageCloudinary(base64Image, process.env.FOLDER_NAME);
       imageUrl = uploaded.secure_url;
     }
 
-    // Update product fields
-    product.name = name ?? product.name;
-    product.category = category ?? product.category;
-    product.price = price ?? product.price;
-    product.unit = unit ?? product.unit;
-    product.stock = stock ?? product.stock;
-    product.minOrderQty = minOrderQty ?? product.minOrderQty;
-    product.qualityScore = qualityScore ?? product.qualityScore;
-    product.origin = origin ?? product.origin;
-    product.bulkDiscounts = parsedBulkDiscounts;
-    product.expiryDate = expiryDate ? new Date(expiryDate) : product.expiryDate;
-    product.isExpired = new Date() > new Date(product.expiryDate);
-    product.image = imageUrl;
+    const session = await mongoose.startSession();
+    let product;
+    try {
+      await session.withTransaction(async () => {
+        product = await Product.findOne({ _id: productId, supplier: req.user._id }).session(session);
+        if (!product) {
+          const error = new Error("Product not found or not owned by this supplier");
+          error.statusCode = 404;
+          throw error;
+        }
 
-    await product.save();
+        const {
+          name, category, price, unit, stock, minOrderQty,
+          expiryDate, qualityScore, origin
+        } = req.body;
+
+        if (price !== undefined && (!Number.isFinite(Number(price)) || Number(price) <= 0)) {
+          throw new Error("Price must be a positive number");
+        }
+        if (minOrderQty !== undefined && (!Number.isInteger(Number(minOrderQty)) || Number(minOrderQty) < 1)) {
+          throw new Error("minOrderQty must be a positive integer");
+        }
+        if (stock !== undefined && (!Number.isFinite(Number(stock)) || Number(stock) < 0)) {
+          throw new Error("Stock must be a non-negative number");
+        }
+
+        product.name = name ?? product.name;
+        product.category = category ?? product.category;
+        product.price = price !== undefined ? Number(price) : product.price;
+        product.unit = unit ?? product.unit;
+        product.minOrderQty = minOrderQty !== undefined ? Number(minOrderQty) : product.minOrderQty;
+        product.qualityScore = qualityScore !== undefined ? Number(qualityScore) : product.qualityScore;
+        product.origin = origin ?? product.origin;
+        product.bulkDiscounts = parsedBulkDiscounts ?? product.bulkDiscounts;
+        product.expiryDate = expiryDate ? new Date(expiryDate) : product.expiryDate;
+        product.isExpired = new Date() > new Date(product.expiryDate);
+        product.image = imageUrl ?? product.image;
+
+        if (stock !== undefined) {
+          const reserved = await InventoryReservation.aggregate([
+            { $match: { productId: product._id, status: "reserved" } },
+            { $group: { _id: null, quantity: { $sum: "$quantity" } } }
+          ]).session(session);
+          const reservedQuantity = reserved[0]?.quantity || 0;
+          if (Number(stock) < reservedQuantity) {
+            const error = new Error(`Stock cannot be lower than ${reservedQuantity} units already reserved`);
+            error.statusCode = 409;
+            throw error;
+          }
+          // Supplier input is total physical stock; reserved units remain unavailable.
+          product.stock = Number(stock) - reservedQuantity;
+        }
+
+        await product.save({ session });
+      });
+    } finally {
+      await session.endSession();
+    }
 
     await redis.del(`product:${productId}`);
     await redis.del("products:all");
-
-    return res.status(200).json({
-      success: true,
-      message: "Product updated successfully",
-      product,
-    });
+    return res.status(200).json({ success: true, message: "Product updated successfully", product });
   } catch (error) {
     console.error("Update Product Error:", error);
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message,
+      message: error.message
     });
   }
 };
-
 
 export const deleteProduct = async (req, res) => {
   try {
