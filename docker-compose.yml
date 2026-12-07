@@ -159,6 +159,10 @@ services:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+      product-service-1:
+        condition: service_healthy
+    environment:
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in the root .env file}
     ports:
       - "3004:3004"
     networks:
