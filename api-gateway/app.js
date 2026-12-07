@@ -11,7 +11,6 @@ const app = express();
 app.use(metricsMiddleware);
 app.get('/metrics', metricsHandler);
 const port = process.env.PORT || 3000;
-const FAILURE_THRESHOLD = 3;
 const HEALTH_INTERVAL_MS = 5_000;
 
 const productInstances = [
@@ -39,7 +38,6 @@ const recordSuccess = (instance) => {
 };
 
 const chooseProductInstance = () => {
-  const now = Date.now();
   for (let offset = 0; offset < productInstances.length; offset += 1) {
     const index = (nextInstance + offset) % productInstances.length;
     const instance = productInstances[index];
@@ -63,7 +61,8 @@ app.use("/product", (req, res, next) => {
   }
 
   const proxy = expressProxy(instance.url, {
-    userResDecorator: (proxyResData, proxyRes) => {
+    timeout: 5000,
+    userResDecorator: (proxyRes, proxyResData) => {
       if (proxyRes.statusCode >= 500) recordFailure(instance);
       else recordSuccess(instance);
       return proxyResData;
