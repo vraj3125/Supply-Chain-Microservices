@@ -56,6 +56,7 @@ export const createOrderController = async (input, user) => {
 
   const reservations = [];
   const reservedItems = [];
+  const internalHeaders = reservationHeaders();
   try {
     for (let index = 0; index < orderlist.length; index += 1) {
       const item = orderlist[index];
@@ -74,6 +75,7 @@ export const createOrderController = async (input, user) => {
       }
 
       const reservationId = `${orderKey}:${index}`;
+      reservations.push(reservationId);
       const response = await axios.post(
         `${productServiceUrl}/internal/reservations/reserve`,
         {
@@ -83,13 +85,12 @@ export const createOrderController = async (input, user) => {
           supplierId: item.supplierId,
           quantity: item.quantity
         },
-        { headers: reservationHeaders(), timeout: 8000 }
+        { headers: internalHeaders, timeout: 8000 }
       );
       const reserved = response.data?.reservation;
       if (!reserved?.reservationId || !Number.isFinite(reserved.price)) {
         throw new Error("Product Service returned an invalid reservation response");
       }
-      reservations.push(reservationId);
       reservedItems.push({
         ...item,
         reservationId,
@@ -145,7 +146,13 @@ export const createOrderController = async (input, user) => {
   } catch (error) {
     // A commit acknowledgement can be lost after MongoDB committed. Check the
     // idempotency record before compensating inventory to avoid overselling.
-    const committed = await Order.findOne({ idempotencyKey: orderKey }).catch(() => null);
+    let committed;
+    try {
+      committed = await Order.findOne({ idempotencyKey: orderKey });
+    } catch (lookupError) {
+      console.error("Order transaction outcome is unknown; keeping inventory reserved for reconciliation:", lookupError);
+      throw new Error("Order persistence outcome is unknown. Inventory was retained to prevent overselling.");
+    }
     if (committed && String(committed.customer.customerId) === String(userProfile._id)) return committed;
     await releaseReservations(reservations);
     throw error;
