@@ -14,13 +14,19 @@ export const getChannel = async () => {
     const ch = await conn.createConfirmChannel();
     await ch.assertExchange(EXCHANGE, "topic", { durable: true });
 
-    conn.on("error", (error) => console.error("RabbitMQ connection error:", error));
-    conn.on("close", () => {
+    const reset = () => {
       if (connection === conn) {
         connection = undefined;
         channel = undefined;
       }
+    };
+    conn.on("error", (error) => console.error("RabbitMQ connection error:", error));
+    conn.on("close", reset);
+    ch.on("error", (error) => {
+      console.error("RabbitMQ channel error:", error);
+      reset();
     });
+    ch.on("close", reset);
 
     connection = conn;
     channel = ch;
