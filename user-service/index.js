@@ -15,6 +15,7 @@ const port = process.env.PORT || 3001;
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'user-service' }));
 app.use('/', userRoutes);
 
 // Do not accept traffic until required infrastructure is ready.
