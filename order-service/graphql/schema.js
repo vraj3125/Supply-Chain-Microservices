@@ -48,7 +48,7 @@ export const typeDefs = `#graphql
   }
 
   input OrderItemInput {
-    productId: ID
+    productId: ID!
     name: String
     quantity: Int!
     supplierId: ID!
@@ -58,7 +58,7 @@ export const typeDefs = `#graphql
   input CreateOrderInput {
     idempotencyKey: String
     delivery: DeliveryInput!
-    supplierId: ID!
+    supplierId: ID
     orderlist: [OrderItemInput!]!
     subtotal: Float
     totalprice: Float
