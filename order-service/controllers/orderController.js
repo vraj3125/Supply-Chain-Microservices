@@ -22,7 +22,9 @@ const releaseReservations = async (reservationIds) => {
         headers: reservationHeaders(), timeout: 5000
       });
     } catch (error) {
-      failures.push({ reservationId, reason: error.message });
+      if (error.response?.status !== 404) {
+        failures.push({ reservationId, reason: error.message });
+      }
     }
   }
   if (failures.length) console.error("Inventory compensation requires reconciliation:", failures);
