@@ -180,6 +180,63 @@ services:
       retries: 5
       start_period: 20s
 
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    container_name: jaeger-supply
+    ports:
+      - "16686:16686"
+    networks:
+      - backend
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.120.0
+    container_name: otel-collector-supply
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./observability/otel-collector-config.yml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - jaeger
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    networks:
+      - backend
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: prometheus-supply
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - api-gateway
+      - user-service
+      - supplier-service
+      - product-service-1
+      - product-service-2
+      - order-service
+    ports:
+      - "9090:9090"
+    networks:
+      - backend
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: grafana-supply
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    ports:
+      - "3006:3000"
+    networks:
+      - backend
+
   api-gateway:
     build:
       context: ./api-gateway
@@ -206,6 +263,8 @@ volumes:
   mongo-data:
   rabbitmq-data:
   redis-data:
+  prometheus-data:
+  grafana-data:
 
 networks:
   backend:
