@@ -23,9 +23,7 @@ export const reserveInventory = async (req, res) => {
         throw new Error("Reservation key is already assigned to a different reservation payload");
       }
       if (reservation && reservation.status === "reserved") {
-        const product = await Product.findById(productId).session(session);
-        if (!product) throw new Error("Reserved product no longer exists");
-        result = { reservationId, productId, supplierId, quantity, name: product.name, price: product.price };
+        result = { reservationId, productId, supplierId, quantity, name: reservation.reservedName, price: reservation.reservedPrice };
         return;
       }
 
@@ -47,10 +45,13 @@ export const reserveInventory = async (req, res) => {
         reservation.status = "reserved";
         reservation.quantity = quantity;
         reservation.supplierId = supplierId;
+        reservation.reservedName = product.name;
+        reservation.reservedPrice = product.price;
         await reservation.save({ session });
       } else {
         [reservation] = await InventoryReservation.create([{
-          reservationId, orderKey, productId, supplierId, quantity, status: "reserved"
+          reservationId, orderKey, productId, supplierId, quantity,
+          reservedName: product.name, reservedPrice: product.price, status: "reserved"
         }], { session });
       }
       result = { reservationId, productId, supplierId, quantity, name: product.name, price: product.price };
