@@ -4,6 +4,9 @@ import { connect } from './config/database.js';
 import cookieParser from 'cookie-parser';
 import productRoutes from './routes/productRoutes.js';
 import { cloudinaryConnect } from './config/cloudinary.js';
+import { startConsumer } from './events/consumer.js';
+import { EVENT_TYPES } from './events/eventTypes.js';
+import { releaseOrderReservations } from './controllers/InventoryController.js';
 
 dotenv.config();
 
@@ -19,6 +22,9 @@ app.use('/', productRoutes);
 // Ensure MongoDB is ready before exposing the service.
 await connect();
 cloudinaryConnect();
+await startConsumer(process.env.SERVICE_QUEUE, new Map([
+  [EVENT_TYPES.ORDER_DELETED, releaseOrderReservations]
+]));
 
 app.listen(port, () => {
   console.log(`Product Service is listening on port ${port}.`);
