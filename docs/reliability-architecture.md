@@ -3,16 +3,16 @@
 ## Local startup
 
 1. Copy `.env.example` to `.env` at the repository root and replace
-   `INTERNAL_SERVICE_TOKEN` with a long random secret.
-2. Set the same `INTERNAL_SERVICE_TOKEN` in the Order Service and Product
-   Service environment files. Keep service-specific MongoDB database names
-   and existing credentials unchanged.
+   `INTERNAL_SERVICE_TOKEN` with a long random secret. Compose injects this
+   same token into Order Service and both Product Service instances.
+2. Keep each service's existing `.env` file and service-specific MongoDB
+   database name, credentials, RabbitMQ, Redis, JWT, BASE_URL, and Cloudinary
+   settings unchanged.
 3. Ensure the Order Service `MONGODBURL` points to the Compose MongoDB host
    (`mongo:27017`) and its existing database. The Order Service appends
-   `replicaSet=rs0` automatically.
-4. Ensure `RABBITMQ_URL`, `BASE_URL`, Redis, JWT, and existing Cloudinary
-   settings remain configured as required by each service.
-5. Run `docker compose up --build`.
+   `replicaSet=rs0` automatically. Product Service also enables the replica
+   set option for inventory transactions.
+4. Run `docker compose up --build`.
 
 Compose initializes a **single-node MongoDB replica set** because the order
 and inventory workflows use MongoDB transactions. This is a local development
@@ -81,3 +81,24 @@ HTTP 503 rather than routing to a known-unhealthy instance.
   a payment gateway or claim that UPI payments are settled.
 - Docker runtime and multi-service failure scenarios must be exercised in the
   target environment before describing the stack as production-ready.
+
+
+## Observability
+
+- Prometheus scrapes `/metrics` from the Gateway and each service.
+- Grafana is exposed at `http://localhost:3006` with a provisioned
+  **Supply Chain Service Health** dashboard.
+- Prometheus is exposed at `http://localhost:9090`.
+- Jaeger UI is exposed at `http://localhost:16686`.
+- OpenTelemetry auto-instrumentation exports traces over OTLP/HTTP to the
+  Collector on port 4318; the Collector exports them to Jaeger.
+- API Gateway product routing uses a tested circuit-breaker state machine:
+  three consecutive failures open the circuit, health probes act as the
+  half-open check after cooldown, and successful probes close it.
+
+## Automated checks
+
+- `cd api-gateway && npm test` — circuit-breaker state tests.
+- `cd order-service && npm test` — outbox retry and claim-policy tests.
+- GitHub Actions checks JavaScript syntax, installs backend dependencies,
+  runs both unit-test suites, and builds the frontend.
