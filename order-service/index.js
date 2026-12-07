@@ -1,42 +1,35 @@
-import express from 'express'
-import dotenv from 'dotenv'
+import express from 'express';
+import dotenv from 'dotenv';
 import { connect } from './config/database.js';
 import cookieParser from 'cookie-parser';
 import { ApolloServer } from "@apollo/server";
-import  { expressMiddleware } from '@as-integrations/express5'
+import { expressMiddleware } from '@as-integrations/express5';
 import { typeDefs } from "./graphql/schema.js";
 import { resolvers } from "./graphql/resolver.js";
-import {authenticateUser} from './middleware/AuthMiddleware.js';
+import { authenticateUser } from './middleware/AuthMiddleware.js';
 
-dotenv.config()
+dotenv.config();
 
 const app = express();
-const port = process.env.PORT || 3003;
+const port = process.env.PORT || 3004;
 
 app.use(express.json());
-app.use(express.urlencoded({extended: true}));
+app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
-
 app.use(authenticateUser);
 
-connect();
+await connect();
 
-const server = new ApolloServer({
-  typeDefs,
-  resolvers,
-});
-
+const server = new ApolloServer({ typeDefs, resolvers });
 await server.start();
 
 app.use(
   "/graphql",
   expressMiddleware(server, {
-    context: async ({ req }) => ({
-      user: req.user,
-    }),
+    context: async ({ req }) => ({ user: req.user })
   })
 );
 
-app.listen(port,()=>{
-    console.log(`Order Service is listening on port ${port}.`);
-})
+app.listen(port, () => {
+  console.log(`Order Service is listening on port ${port}.`);
+});
