@@ -1,3 +1,5 @@
+import "./instrumentation.js";
+import { metricsMiddleware, metricsHandler } from "./observability/metrics.js";
 import express from 'express';
 import dotenv from 'dotenv';
 import { connect } from './config/database.js';
@@ -11,6 +13,8 @@ import { releaseOrderReservations } from './controllers/InventoryController.js';
 dotenv.config();
 
 const app = express();
+app.use(metricsMiddleware);
+app.get('/metrics', metricsHandler);
 const port = process.env.PORT || 3003;
 
 app.use(express.json());
