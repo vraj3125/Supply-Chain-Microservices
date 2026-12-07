@@ -18,6 +18,7 @@ export const typeDefs = `#graphql
 
   type OrderItem {
     productId: ID
+    reservationId: String
     name: String!
     quantity: Int!
     supplierId: ID!
