@@ -111,10 +111,13 @@ services:
     env_file:
       - ./product-service/.env
     depends_on:
-      mongo:
-        condition: service_healthy
+      mongo-rs-init:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+    environment:
+      SERVICE_QUEUE: product-service-queue
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in the root .env file}
     ports:
       - "3003:3003"
     networks:
@@ -133,10 +136,13 @@ services:
     env_file:
       - ./product-service/.env
     depends_on:
-      mongo:
-        condition: service_healthy
+      mongo-rs-init:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+    environment:
+      SERVICE_QUEUE: product-service-queue
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in the root .env file}
     ports:
       - "3005:3003"
     networks:
