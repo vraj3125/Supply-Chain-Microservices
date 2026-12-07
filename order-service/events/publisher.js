@@ -61,12 +61,18 @@ export const publishEvent = async (routingKey, payload) => {
   ch.publish(EXCHANGE, routingKey, body, {
     persistent: true,
     contentType: "application/json",
-    messageId: payload.eventId,
+    messageId,
+    mandatory: true,
     timestamp: Date.now()
   });
 
   await ch.waitForConfirms();
-  console.log(`RabbitMQ event confirmed: ${routingKey}`);
+  const returnedReason = returnedMessages.get(messageId);
+  if (returnedReason) {
+    returnedMessages.delete(messageId);
+    throw new Error(`RabbitMQ did not route ${routingKey}: ${returnedReason}`);
+  }
+  console.log(`RabbitMQ event confirmed and routed: ${routingKey}`);
 };
 
 export const closePublisher = async () => {
