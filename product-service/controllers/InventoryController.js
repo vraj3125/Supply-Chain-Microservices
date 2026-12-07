@@ -14,8 +14,13 @@ export const reserveInventory = async (req, res) => {
   try {
     await session.withTransaction(async () => {
       let reservation = await InventoryReservation.findOne({ reservationId }).session(session);
-      if (reservation && String(reservation.productId) !== String(productId)) {
-        throw new Error("Reservation key is already assigned to another product");
+      if (reservation && (
+        String(reservation.productId) !== String(productId) ||
+        String(reservation.supplierId) !== String(supplierId) ||
+        reservation.orderKey !== orderKey ||
+        reservation.quantity !== quantity
+      )) {
+        throw new Error("Reservation key is already assigned to a different reservation payload");
       }
       if (reservation && reservation.status === "reserved") {
         const product = await Product.findById(productId).session(session);
