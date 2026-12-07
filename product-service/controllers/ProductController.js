@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import { Product } from '../models/Product.js';
 import { OutboxEvent } from '../models/OutboxEvent.js';
+import { InventoryReservation } from '../models/InventoryReservation.js';
 import { uploadImageCloudinary } from '../utils/imageUploader.js'
 import { EVENT_TYPES } from "../events/eventTypes.js";
 import redis from '../config/redis.js';
@@ -185,6 +186,9 @@ export const updateProduct = async (req, res) => {
         message: "Product not found",
       });
     }
+    if (String(product.supplier) !== String(req.user._id)) {
+      return res.status(403).json({ success: false, message: "You do not own this product" });
+    }
 
     // Parse bulkDiscounts if provided
     let parsedBulkDiscounts = product.bulkDiscounts;
@@ -253,6 +257,15 @@ export const deleteProduct = async (req, res) => {
     let product;
     try {
       await session.withTransaction(async () => {
+        const activeReservation = await InventoryReservation.exists({
+          productId,
+          status: "reserved"
+        }).session(session);
+        if (activeReservation) {
+          const error = new Error("Cannot delete a product with active inventory reservations");
+          error.statusCode = 409;
+          throw error;
+        }
         product = await Product.findOneAndDelete(
           { _id: productId, supplier: req.user._id },
           { session }
