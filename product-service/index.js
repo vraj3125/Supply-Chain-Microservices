@@ -23,7 +23,8 @@ app.use('/', productRoutes);
 await connect();
 cloudinaryConnect();
 await startConsumer(process.env.SERVICE_QUEUE, new Map([
-  [EVENT_TYPES.ORDER_DELETED, releaseOrderReservations]
+  [EVENT_TYPES.ORDER_DELETED, releaseOrderReservations],
+  [EVENT_TYPES.ORDER_CANCELLED, releaseOrderReservations]
 ]));
 
 app.listen(port, () => {
