@@ -31,9 +31,12 @@ jobs:
               node --check "$file"
             done < <(find "$service" -type f -name '*.js' -not -path '*/node_modules/*')
           done
-      - name: Run Order Service unit tests
-        working-directory: order-service
-        run: npm test
+      - name: Run API Gateway and Order Service unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd api-gateway && npm test)
+          (cd order-service && npm test)
 
   frontend-build:
     name: Frontend production build
