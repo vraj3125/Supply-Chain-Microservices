@@ -55,6 +55,7 @@ export const typeDefs = `#graphql
   }
 
   input CreateOrderInput {
+    idempotencyKey: String
     delivery: DeliveryInput!
     supplierId: ID!
     orderlist: [OrderItemInput!]!
