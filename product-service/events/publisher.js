@@ -1,9 +1,11 @@
 import amqplib from "amqplib";
+import { randomUUID } from "node:crypto";
 
 const EXCHANGE = "microservices";
 let connection;
 let channel;
 let connecting;
+const returnedMessages = new Map();
 
 export const getChannel = async () => {
   if (channel) return channel;
@@ -27,6 +29,10 @@ export const getChannel = async () => {
       reset();
     });
     ch.on("close", reset);
+    ch.on("return", (message) => {
+      const messageId = message.properties.messageId;
+      if (messageId) returnedMessages.set(messageId, message.fields.replyText || "Message was unroutable");
+    });
 
     connection = conn;
     channel = ch;
@@ -47,6 +53,7 @@ export const publishEvent = async (routingKey, payload) => {
 
   const ch = await getChannel();
   const body = Buffer.from(JSON.stringify(payload));
+  const messageId = payload.eventId || randomUUID();
 
   // Publisher confirms ensure the broker accepted the persistent message
   // before the caller proceeds. The transactional outbox will close the
