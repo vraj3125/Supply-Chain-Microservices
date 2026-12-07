@@ -3,6 +3,8 @@ import { authenticateUser } from '../middleware/AuthMiddleware.js';
 import { createProduct, deleteProduct, updateProduct, getAllProducts, getProductById } from '../controllers/ProductController.js';
 import { rateLimit } from 'express-rate-limit';
 import multer from "multer";
+import { authenticateInternalService } from '../middleware/InternalServiceAuth.js';
+import { reserveInventory, releaseInventory } from '../controllers/InventoryController.js';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -30,6 +32,9 @@ const productIdLimiter = rateLimit({
   standardHeaders: 'draft-8',
   legacyHeaders: false,
 });
+
+router.post('/internal/reservations/reserve', authenticateInternalService, reserveInventory);
+router.post('/internal/reservations/release', authenticateInternalService, releaseInventory);
 
 router.post('/create-product', authenticateUser,limiter, upload.single('image'), createProduct);
 router.delete("/delete-product/:id", authenticateUser, limiter, deleteProduct);
