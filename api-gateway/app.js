@@ -65,6 +65,11 @@ app.use("/product", (req, res, next) => {
   }
 
   const proxy = expressProxy(instance.url, {
+    userResDecorator: (proxyResData, proxyRes) => {
+      if (proxyRes.statusCode >= 500) recordFailure(instance);
+      else recordSuccess(instance);
+      return proxyResData;
+    },
     proxyErrorHandler: (error, response, proxyNext) => {
       recordFailure(instance);
       console.error(`Product proxy failed [${instance.url}]:`, error.message);
