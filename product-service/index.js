@@ -9,6 +9,7 @@ import { cloudinaryConnect } from './config/cloudinary.js';
 import { startConsumer } from './events/consumer.js';
 import { EVENT_TYPES } from './events/eventTypes.js';
 import { releaseOrderReservations } from './controllers/InventoryController.js';
+import { startOutboxDispatcher, stopOutboxDispatcher } from './events/outboxDispatcher.js';
 
 dotenv.config();
 
@@ -25,6 +26,7 @@ app.use('/', productRoutes);
 
 // Ensure MongoDB is ready before exposing the service.
 await connect();
+startOutboxDispatcher();
 cloudinaryConnect();
 await startConsumer(process.env.SERVICE_QUEUE, new Map([
   [EVENT_TYPES.ORDER_DELETED, releaseOrderReservations],
@@ -34,3 +36,6 @@ await startConsumer(process.env.SERVICE_QUEUE, new Map([
 app.listen(port, () => {
   console.log(`Product Service is listening on port ${port}.`);
 });
+
+process.once("SIGTERM", () => stopOutboxDispatcher());
+process.once("SIGINT", () => stopOutboxDispatcher());
