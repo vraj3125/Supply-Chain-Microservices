@@ -20,6 +20,7 @@ const orderSchema = new mongoose.Schema(
         },
         items: [{
             productId: { type: mongoose.Schema.Types.ObjectId },
+            reservationId: { type: String },
             name: { type: String, required: true },
             quantity: { type: Number, required: true },
             supplierId: { type: mongoose.Schema.Types.ObjectId },
