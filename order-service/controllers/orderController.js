@@ -21,17 +21,8 @@ export const createOrderController = async (input, user) => {
   if (!Array.isArray(orderlist) || orderlist.length === 0) {
     throw new Error("An order must contain at least one item");
   }
-  let userProfile;
-  try {
-    const response = await axios.get(`${process.env.BASE_URL}/user/profile`, {
-      headers: { Authorization: `Bearer ${user.token}` },
-      timeout: 5000
-    });
-    userProfile = response.data.user;
-    if (!userProfile?._id) throw new Error("Invalid user profile response");
-  } catch {
-    throw new Error("User validation failed");
-  }
+  const userProfile = user;
+  if (!userProfile?._id) throw new Error("Authenticated customer profile is missing");
 
   if (idempotencyKey) {
     const existing = await Order.findOne({ idempotencyKey });
