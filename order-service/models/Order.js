@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 const orderSchema = new mongoose.Schema(
     {
         orderId: { type: String, required: true },
+        idempotencyKey: { type: String, trim: true, sparse: true, unique: true },
         customer: {
             customerName: { type: String, required: true },
             customerId: { type: mongoose.Schema.Types.ObjectId },
