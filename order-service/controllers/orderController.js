@@ -6,6 +6,29 @@ import { OutboxEvent } from "../models/OutboxEvent.js";
 import axios from "axios";
 import { EVENT_TYPES } from "../events/eventTypes.js";
 
+const productServiceUrl = process.env.PRODUCT_SERVICE_URL || "http://product-service-1:3003";
+const reservationHeaders = () => {
+  if (!process.env.INTERNAL_SERVICE_TOKEN) {
+    throw new Error("INTERNAL_SERVICE_TOKEN is required for inventory operations");
+  }
+  return { "x-internal-service-token": process.env.INTERNAL_SERVICE_TOKEN };
+};
+
+const releaseReservations = async (reservationIds) => {
+  const failures = [];
+  for (const reservationId of reservationIds) {
+    try {
+      await axios.post(`${productServiceUrl}/internal/reservations/release`, { reservationId }, {
+        headers: reservationHeaders(), timeout: 5000
+      });
+    } catch (error) {
+      failures.push({ reservationId, reason: error.message });
+    }
+  }
+  if (failures.length) console.error("Inventory compensation requires reconciliation:", failures);
+  return failures;
+};
+
 const makeOutboxRecord = ({ aggregateId, eventType, payload }) => ({
   eventId: randomUUID(),
   aggregateType: "Order",
@@ -14,48 +37,77 @@ const makeOutboxRecord = ({ aggregateId, eventType, payload }) => ({
   payload
 });
 
-// GraphQL Used Version
 export const createOrderController = async (input, user) => {
-  const { delivery, supplierId, orderlist, subtotal, totalprice, deliveryStatus, status, idempotencyKey } = input;
-
+  const { delivery, supplierId, orderlist, deliveryStatus, status, idempotencyKey } = input;
   if (!Array.isArray(orderlist) || orderlist.length === 0) {
     throw new Error("An order must contain at least one item");
   }
   const userProfile = user;
   if (!userProfile?._id) throw new Error("Authenticated customer profile is missing");
 
-  if (idempotencyKey) {
-    const existing = await Order.findOne({ idempotencyKey });
-    if (existing) {
-      if (String(existing.customer.customerId) !== String(userProfile._id)) {
-        throw new Error("Idempotency key already belongs to another customer");
+  const orderKey = idempotencyKey || randomUUID();
+  const existing = await Order.findOne({ idempotencyKey: orderKey });
+  if (existing) {
+    if (String(existing.customer.customerId) !== String(userProfile._id)) {
+      throw new Error("Idempotency key already belongs to another customer");
+    }
+    return existing;
+  }
+
+  const reservations = [];
+  const reservedItems = [];
+  try {
+    for (let index = 0; index < orderlist.length; index += 1) {
+      const item = orderlist[index];
+      if (!item.productId || !Number.isInteger(item.quantity) || item.quantity <= 0 || !item.supplierId) {
+        throw new Error("Order items require product, supplier and positive quantity");
       }
-      return existing;
-    }
-  }
 
-  for (const item of orderlist) {
-    if (!item.productId || !Number.isInteger(item.quantity) || item.quantity <= 0 ||
-        !Number.isFinite(item.price) || item.price < 0 || !item.supplierId) {
-      throw new Error("Order items require product, supplier, positive quantity and valid price");
-    }
-    try {
-      const supplier = await axios.get(
-        `${process.env.BASE_URL}/supplier/validate/${item.supplierId}`,
-        { timeout: 5000 }
+      try {
+        const supplier = await axios.get(
+          `${process.env.BASE_URL}/supplier/validate/${item.supplierId}`,
+          { timeout: 5000 }
+        );
+        if (!supplier.data.valid) throw new Error("Supplier not found");
+      } catch {
+        throw new Error(`Supplier validation failed for ID ${item.supplierId}`);
+      }
+
+      const reservationId = `${orderKey}:${index}`;
+      const response = await axios.post(
+        `${productServiceUrl}/internal/reservations/reserve`,
+        {
+          reservationId,
+          orderKey,
+          productId: item.productId,
+          supplierId: item.supplierId,
+          quantity: item.quantity
+        },
+        { headers: reservationHeaders(), timeout: 8000 }
       );
-      if (!supplier.data.valid) throw new Error("Supplier not found");
-    } catch {
-      throw new Error(`Supplier validation failed for ID ${item.supplierId}`);
+      const reserved = response.data?.reservation;
+      if (!reserved?.reservationId || !Number.isFinite(reserved.price)) {
+        throw new Error("Product Service returned an invalid reservation response");
+      }
+      reservations.push(reservationId);
+      reservedItems.push({
+        ...item,
+        reservationId,
+        name: reserved.name,
+        price: reserved.price,
+        supplierId: reserved.supplierId
+      });
     }
+  } catch (error) {
+    await releaseReservations(reservations);
+    throw error;
   }
 
-  const calculatedSubtotal = orderlist.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const calculatedSubtotal = reservedItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const calculatedTotal = calculatedSubtotal + Number(delivery.deliveryfee || 0);
-  // Client totals are ignored; totals are recalculated from the accepted item values.
   const orderData = {
     orderId: uniqid(),
-    ...(idempotencyKey ? { idempotencyKey } : {}),
+    idempotencyKey: orderKey,
     customer: {
       customerName: userProfile.username,
       customerId: userProfile._id,
@@ -63,7 +115,7 @@ export const createOrderController = async (input, user) => {
       customerPhoneNumber: userProfile.phonenumber
     },
     delivery: { ...delivery, supplierId },
-    items: orderlist,
+    items: reservedItems,
     subtotal: calculatedSubtotal,
     totalprice: calculatedTotal,
     status: status || "pending",
@@ -76,30 +128,30 @@ export const createOrderController = async (input, user) => {
     await session.withTransaction(async () => {
       const created = await Order.create([orderData], { session });
       order = created[0];
-      const event = makeOutboxRecord({
+      await OutboxEvent.create([makeOutboxRecord({
         aggregateId: order._id,
         eventType: EVENT_TYPES.ORDER_CREATED,
         payload: {
           orderId: order._id,
           userId: userProfile._id,
           supplierId,
-          items: orderlist,
+          items: reservedItems,
+          reservations,
           totalprice: order.totalprice,
           createdAt: order.createdAt
         }
-      });
-      await OutboxEvent.create([event], { session });
+      })], { session });
     });
   } catch (error) {
-    if (error?.code === 11000 && idempotencyKey) {
-      const existing = await Order.findOne({ idempotencyKey });
-      if (existing && String(existing.customer.customerId) === String(userProfile._id)) return existing;
-    }
+    // A commit acknowledgement can be lost after MongoDB committed. Check the
+    // idempotency record before compensating inventory to avoid overselling.
+    const committed = await Order.findOne({ idempotencyKey: orderKey }).catch(() => null);
+    if (committed && String(committed.customer.customerId) === String(userProfile._id)) return committed;
+    await releaseReservations(reservations);
     throw error;
   } finally {
     await session.endSession();
   }
-
   return order;
 };
 
@@ -133,10 +185,9 @@ export const updateOrderController = async (id, input) => {
 
 export const deleteOrderController = async (id, userId, user) => {
   const session = await mongoose.startSession();
-  let deletedOrder;
   try {
     await session.withTransaction(async () => {
-      deletedOrder = await Order.findByIdAndDelete(id, { session });
+      const deletedOrder = await Order.findByIdAndDelete(id, { session });
       if (!deletedOrder) throw new Error("Order not found");
       await OutboxEvent.create([makeOutboxRecord({
         aggregateId: deletedOrder._id,
@@ -145,7 +196,8 @@ export const deleteOrderController = async (id, userId, user) => {
           orderId: deletedOrder._id,
           userId: deletedOrder.customer.customerId,
           supplierIds: [...new Set(deletedOrder.items.map(item => String(item.supplierId)))],
-          productIds: deletedOrder.items.map(item => item.productId)
+          productIds: deletedOrder.items.map(item => item.productId),
+          reservations: deletedOrder.items.map(item => item.reservationId).filter(Boolean)
         }
       })], { session });
     });
