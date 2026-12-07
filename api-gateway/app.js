@@ -3,6 +3,7 @@ import { metricsMiddleware, metricsHandler } from "./observability/metrics.js";
 import express from 'express';
 import expressProxy from 'express-http-proxy';
 import dotenv from 'dotenv';
+import { CircuitBreaker } from './circuitBreaker.js';
 
 dotenv.config();
 
@@ -11,12 +12,11 @@ app.use(metricsMiddleware);
 app.get('/metrics', metricsHandler);
 const port = process.env.PORT || 3000;
 const FAILURE_THRESHOLD = 3;
-const OPEN_INTERVAL_MS = 15_000;
 const HEALTH_INTERVAL_MS = 5_000;
 
 const productInstances = [
-  { url: process.env.PRODUCT_SERVICE_1 || "http://product-service-1:3003", failures: 0, openUntil: 0, healthy: true, probeInFlight: false },
-  { url: process.env.PRODUCT_SERVICE_2 || "http://product-service-2:3003", failures: 0, openUntil: 0, healthy: true, probeInFlight: false }
+  { url: process.env.PRODUCT_SERVICE_1 || "http://product-service-1:3003", breaker: new CircuitBreaker(), healthy: true, probeInFlight: false },
+  { url: process.env.PRODUCT_SERVICE_2 || "http://product-service-2:3003", breaker: new CircuitBreaker(), healthy: true, probeInFlight: false }
 ];
 let nextInstance = 0;
 
@@ -26,17 +26,15 @@ app.use('/supplier', expressProxy(process.env.SUPPLIER_SERVICE));
 app.use('/order', expressProxy(process.env.ORDER_SERVICE));
 
 const recordFailure = (instance) => {
-  instance.failures += 1;
-  if (instance.failures >= FAILURE_THRESHOLD) {
-    instance.openUntil = Date.now() + OPEN_INTERVAL_MS;
+  const state = instance.breaker.recordFailure();
+  if (state.state === "open") {
     instance.healthy = false;
     console.warn(`Circuit OPEN for ${instance.url}`);
   }
 };
 
 const recordSuccess = (instance) => {
-  instance.failures = 0;
-  instance.openUntil = 0;
+  instance.breaker.recordSuccess();
   instance.healthy = true;
 };
 
@@ -45,7 +43,7 @@ const chooseProductInstance = () => {
   for (let offset = 0; offset < productInstances.length; offset += 1) {
     const index = (nextInstance + offset) % productInstances.length;
     const instance = productInstances[index];
-    const circuitReady = instance.openUntil === 0 || now >= instance.openUntil;
+    const circuitReady = instance.breaker.canRoute();
     if (instance.healthy && circuitReady && !instance.probeInFlight) {
       nextInstance = (index + 1) % productInstances.length;
       return instance;
@@ -86,7 +84,7 @@ app.use("/product", (req, res, next) => {
 const probeProductInstances = async () => {
   await Promise.all(productInstances.map(async (instance) => {
     if (instance.probeInFlight) return;
-    if (instance.openUntil && Date.now() < instance.openUntil) return;
+    if (!instance.breaker.canRoute()) return;
     instance.probeInFlight = true;
     try {
       const response = await fetch(`${instance.url}/health`, { signal: AbortSignal.timeout(2_000) });
@@ -94,7 +92,7 @@ const probeProductInstances = async () => {
       recordSuccess(instance);
     } catch {
       instance.healthy = false;
-      if (!instance.openUntil) instance.openUntil = Date.now() + OPEN_INTERVAL_MS;
+      recordFailure(instance);
     } finally {
       instance.probeInFlight = false;
     }
