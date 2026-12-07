@@ -42,6 +42,11 @@ export const createOrderController = async (input, user) => {
   if (!Array.isArray(orderlist) || orderlist.length === 0) {
     throw new Error("An order must contain at least one item");
   }
+  if (!delivery || !String(delivery.address || "").trim() ||
+      !Number.isFinite(delivery.distance) || delivery.distance < 0 ||
+      !Number.isFinite(delivery.deliveryfee) || delivery.deliveryfee < 0) {
+    throw new Error("Delivery address, non-negative distance, and delivery fee are required");
+  }
   const userProfile = user;
   if (!userProfile?._id) throw new Error("Authenticated customer profile is missing");
 
