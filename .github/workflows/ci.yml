@@ -37,6 +37,7 @@ jobs:
           set -euo pipefail
           (cd api-gateway && npm test)
           (cd order-service && npm test)
+          (cd product-service && npm test)
 
   frontend-build:
     name: Frontend production build
