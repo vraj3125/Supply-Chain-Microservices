@@ -21,11 +21,6 @@ export const createOrderController = async (input, user) => {
   if (!Array.isArray(orderlist) || orderlist.length === 0) {
     throw new Error("An order must contain at least one item");
   }
-  if (idempotencyKey) {
-    const existing = await Order.findOne({ idempotencyKey });
-    if (existing) return existing;
-  }
-
   let userProfile;
   try {
     const response = await axios.get(`${process.env.BASE_URL}/user/profile`, {
@@ -36,6 +31,16 @@ export const createOrderController = async (input, user) => {
     if (!userProfile?._id) throw new Error("Invalid user profile response");
   } catch {
     throw new Error("User validation failed");
+  }
+
+  if (idempotencyKey) {
+    const existing = await Order.findOne({ idempotencyKey });
+    if (existing) {
+      if (String(existing.customer.customerId) !== String(userProfile._id)) {
+        throw new Error("Idempotency key already belongs to another customer");
+      }
+      return existing;
+    }
   }
 
   for (const item of orderlist) {
@@ -97,7 +102,7 @@ export const createOrderController = async (input, user) => {
   } catch (error) {
     if (error?.code === 11000 && idempotencyKey) {
       const existing = await Order.findOne({ idempotencyKey });
-      if (existing) return existing;
+      if (existing && String(existing.customer.customerId) === String(userProfile._id)) return existing;
     }
     throw error;
   } finally {
