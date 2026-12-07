@@ -179,16 +179,19 @@ export const createOrderController = async (input, user) => {
   return order;
 };
 
-export const updateOrderController = async (id, input) => {
-  const order = await Order.findById(id);
-  if (!order) throw new Error("Order not found");
-
-  if (input.status) order.status = input.status;
-  if (input.deliveryStatus) order.deliveryStatus = input.deliveryStatus;
-
+export const updateOrderController = async (id, input, user) => {
   const session = await mongoose.startSession();
+  let order;
   try {
     await session.withTransaction(async () => {
+      order = await Order.findById(id).session(session);
+      if (!order) throw new Error("Order not found");
+      if (String(order.customer.customerId) !== String(user?._id)) {
+        throw new Error("You are not allowed to update this order");
+      }
+
+      if (input.status) order.status = input.status;
+      if (input.deliveryStatus) order.deliveryStatus = input.deliveryStatus;
       await order.save({ session });
       await OutboxEvent.create([makeOutboxRecord({
         aggregateId: order._id,
@@ -216,6 +219,9 @@ export const deleteOrderController = async (id, userId, user) => {
     await session.withTransaction(async () => {
       const deletedOrder = await Order.findByIdAndDelete(id, { session });
       if (!deletedOrder) throw new Error("Order not found");
+      if (String(deletedOrder.customer.customerId) !== String(user?._id)) {
+        throw new Error("You are not allowed to delete this order");
+      }
       await OutboxEvent.create([makeOutboxRecord({
         aggregateId: deletedOrder._id,
         eventType: EVENT_TYPES.ORDER_DELETED,
