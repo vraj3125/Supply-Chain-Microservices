@@ -144,6 +144,16 @@ export const createOrderController = async (input, user) => {
       })], { session });
     });
   } catch (error) {
+    // A concurrent request with the same idempotency key may own these exact
+    // reservations. Never release them on a duplicate-key race.
+    if (error?.code === 11000) {
+      const duplicateOrder = await Order.findOne({ idempotencyKey: orderKey }).catch(() => null);
+      if (duplicateOrder && String(duplicateOrder.customer.customerId) === String(userProfile._id)) {
+        return duplicateOrder;
+      }
+      console.error("Concurrent idempotent order creation detected; reservation retained for the winning request.");
+      throw error;
+    }
     // A commit acknowledgement can be lost after MongoDB committed. Check the
     // idempotency record before compensating inventory to avoid overselling.
     let committed;
