@@ -6,7 +6,9 @@ import {
 import { Order } from "../models/Order.js";
 import redis from '../config/redis.js';
 
-const orderListCacheKey = (userId) => `orders:list:${userId}`;\n\n// Helper to convert Mongo order → GraphQL order
+const orderListCacheKey = (userId) => `orders:list:${userId}`;
+
+// Helper to convert Mongo order → GraphQL order
 const mapOrder = (order) => ({
   id: order._id.toString(),
   ...order
@@ -67,8 +69,8 @@ export const resolvers = {
     deleteOrder: async (_, { orderId, userId }, context) => {
       const result = await deleteOrderController(orderId, userId, context.user);
 
-      await redis.del("orders:list");
-      await redis.del(`order:${orderId}`);
+      await redis.del(orderListCacheKey(context.user._id));
+      await redis.del(`order:${context.user._id}:${orderId}`);
 
       return result;
     },
