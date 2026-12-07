@@ -1,27 +1,31 @@
 import { User } from "../models/User.js";
 
+// Let failures propagate to the RabbitMQ consumer. It will route the
+// unprocessed delivery to the service dead-letter queue instead of acking it.
 export const handleOrderCreated = async (event) => {
-  try {
-    await User.findByIdAndUpdate(
-      event.userId,
-      { $addToSet: { orders: event.orderId } }
-    );
-
-    console.log("✔ USER UPDATED WITH NEW ORDER");
-  } catch (err) {
-    console.error("❌ Failed to update user with order:", err.message);
+  if (!event?.userId || !event?.orderId) {
+    throw new Error("orders.created requires userId and orderId");
   }
+
+  const result = await User.findByIdAndUpdate(
+    event.userId,
+    { $addToSet: { orders: event.orderId } },
+    { runValidators: true }
+  );
+
+  if (!result) throw new Error(`User not found: ${event.userId}`);
 };
 
 export const handleOrderDeleted = async (event) => {
-  try {
-    console.log(event.userId)
-    await User.findByIdAndUpdate(event.userId, {
-      $pull: { orders: event.orderId }
-    });
-
-    console.log("✔ Removed order from user");
-  } catch (err) {
-    console.error("❌ Failed to remove order:", err);
+  if (!event?.userId || !event?.orderId) {
+    throw new Error("orders.deleted requires userId and orderId");
   }
+
+  const result = await User.findByIdAndUpdate(
+    event.userId,
+    { $pull: { orders: event.orderId } },
+    { runValidators: true }
+  );
+
+  if (!result) throw new Error(`User not found: ${event.userId}`);
 };
