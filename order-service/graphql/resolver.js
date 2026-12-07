@@ -14,7 +14,7 @@ const mapOrder = (order) => ({
 
 export const resolvers = {
   Query: {
-    orders: async () => {
+    orders: async (_, __, context) => {
       const cacheKey = "orders:list";
       const cached = await redis.get(cacheKey);
 
@@ -23,13 +23,13 @@ export const resolvers = {
         return parsed.map(mapOrder);  // ⭐ FIX cached
       }
 
-      const orders = await Order.find().lean();
+      const orders = await Order.find({ 'customer.customerId': context.user._id }).lean();
       await redis.set(cacheKey, JSON.stringify(orders), "EX", 120);
 
       return orders.map(mapOrder);    // ⭐ FIX db result
     },
 
-    order: async (_, { id }) => {
+    order: async (_, { id }, context) => {
       const cacheKey = `order:${id}`;
       const cached = await redis.get(cacheKey);
 
@@ -37,7 +37,7 @@ export const resolvers = {
         return mapOrder(JSON.parse(cached));  // ⭐ FIX cached
       }
 
-      const order = await Order.findById(id).lean();
+      const order = await Order.findOne({ _id: id, 'customer.customerId': context.user._id }).lean();
       if (!order) return null;
 
       await redis.set(cacheKey, JSON.stringify(order), "EX", 120);
@@ -55,8 +55,8 @@ export const resolvers = {
       return mapOrder(newOrder.toObject());   
     },
 
-    updateOrder: async (_, { orderId, input }) => {
-      const updatedOrder = await updateOrderController(orderId, input);
+    updateOrder: async (_, { orderId, input }, context) => {
+      const updatedOrder = await updateOrderController(orderId, input, context.user);
 
       await redis.del("orders:list");
       await redis.del(`order:${orderId}`);
