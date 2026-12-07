@@ -49,10 +49,10 @@ export const typeDefs = `#graphql
 
   input OrderItemInput {
     productId: ID
-    name: String!
+    name: String
     quantity: Int!
     supplierId: ID!
-    price: Float!
+    price: Float
   }
 
   input CreateOrderInput {
@@ -60,10 +60,10 @@ export const typeDefs = `#graphql
     delivery: DeliveryInput!
     supplierId: ID!
     orderlist: [OrderItemInput!]!
-    subtotal: Float!
-    totalprice: Float!
-    deliveryStatus: String!
-    status: String!
+    subtotal: Float
+    totalprice: Float
+    deliveryStatus: String
+    status: String
   }
 
   input UpdateOrderInput {
