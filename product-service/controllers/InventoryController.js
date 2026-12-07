@@ -105,16 +105,18 @@ export const releaseOrderReservations = async (payload) => {
       await session.withTransaction(async () => {
         const reservation = await InventoryReservation.findOne({ reservationId }).session(session);
         if (!reservation || reservation.status === "released") return;
-        await InventoryReservation.updateOne(
+        const updated = await InventoryReservation.updateOne(
           { _id: reservation._id, status: "reserved" },
           { $set: { status: "released" } },
           { session }
         );
-        await Product.updateOne(
+        if (updated.modifiedCount !== 1) return;
+        const stockUpdate = await Product.updateOne(
           { _id: reservation.productId },
           { $inc: { stock: reservation.quantity } },
           { session }
         );
+        if (stockUpdate.matchedCount !== 1) throw new Error("Product missing while releasing order reservation");
       });
     } finally {
       await session.endSession();
