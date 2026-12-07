@@ -72,7 +72,25 @@ export const startConsumer = async (queueName, handlers) => {
     });
 
     connection.on("error", (error) => console.error(`RabbitMQ connection error [${queueName}]:`, error));
-    connection.on("close", () => console.error(`RabbitMQ connection closed [${queueName}]`));
+    let reconnectTimer;
+    let reconnectAttempts = 0;
+    const scheduleReconnect = () => {
+      if (reconnectTimer) return;
+      const delay = Math.min(1_000 * (2 ** Math.min(reconnectAttempts, 5)), 30_000);
+      reconnectAttempts += 1;
+      reconnectTimer = setTimeout(async () => {
+        reconnectTimer = undefined;
+        try {
+          await startConsumer(queueName, handlers);
+          reconnectAttempts = 0;
+        } catch (error) {
+          console.error(`RabbitMQ consumer reconnect failed [${queueName}]:`, error);
+          scheduleReconnect();
+        }
+      }, delay);
+      reconnectTimer.unref?.();
+    };
+    connection.on("close", scheduleReconnect);
     return { connection, channel, queueName, deadLetterQueue };
   } catch (error) {
     await connection.close().catch(() => {});
