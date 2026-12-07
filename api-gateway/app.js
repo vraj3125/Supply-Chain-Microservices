@@ -69,11 +69,7 @@ app.use("/product", (req, res, next) => {
     }
   });
 
-  return proxy(req, res, (error) => {
-    if (error) recordFailure(instance);
-    else recordSuccess(instance);
-    next(error);
-  });
+  return proxy(req, res, next);
 });
 
 // A successful health probe closes a circuit; failures keep it unavailable.
