@@ -31,7 +31,8 @@ topology, not a highly available MongoDB deployment. Do not delete the
    totals are recalculated server-side; client-supplied item prices and totals
    are not trusted.
 5. The Order Service writes the order and its `orders.created` outbox event in
-   one MongoDB transaction.
+   one MongoDB transaction. Product creation/deletion likewise writes its
+   product document and `products.created`/`products.deleted` event atomically.
 6. If order persistence fails, the Order Service compensates by releasing
    reservations. If a transaction result is ambiguous, it checks the order's
    idempotency record before compensating.
@@ -45,7 +46,8 @@ request, which cannot deduplicate a later independent retry.
 
 ## Transactional outbox and delivery semantics
 
-Order writes and outbox records share a MongoDB transaction. The dispatcher
+Order and Product writes and their outbox records share MongoDB transactions.
+Each service's dispatcher
 claims due events with a lease, publishes persistent RabbitMQ messages using
 publisher confirms, and marks them published only after broker confirmation.
 Failures receive exponential retry delays. If the process dies after RabbitMQ
@@ -99,6 +101,7 @@ HTTP 503 rather than routing to a known-unhealthy instance.
 ## Automated checks
 
 - `cd api-gateway && npm test` — circuit-breaker state tests.
-- `cd order-service && npm test` — outbox retry and claim-policy tests.
+- `cd order-service && npm test` — order outbox retry and claim-policy tests.
+- `cd product-service && npm test` — product outbox retry-policy tests.
 - GitHub Actions checks JavaScript syntax, installs backend dependencies,
   runs both unit-test suites, and builds the frontend.
