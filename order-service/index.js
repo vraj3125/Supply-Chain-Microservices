@@ -7,6 +7,7 @@ import { expressMiddleware } from '@as-integrations/express5';
 import { typeDefs } from "./graphql/schema.js";
 import { resolvers } from "./graphql/resolver.js";
 import { authenticateUser } from './middleware/AuthMiddleware.js';
+import { startOutboxDispatcher, stopOutboxDispatcher } from './events/outboxDispatcher.js';
 
 dotenv.config();
 
@@ -21,6 +22,7 @@ app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 
 app.use(authenticateUser);
 
 await connect();
+startOutboxDispatcher();
 
 const server = new ApolloServer({ typeDefs, resolvers });
 await server.start();
@@ -35,3 +37,12 @@ app.use(
 app.listen(port, () => {
   console.log(`Order Service is listening on port ${port}.`);
 });
+
+const shutdown = async (signal) => {
+  console.log(`${signal} received; shutting down Order Service`);
+  stopOutboxDispatcher();
+  await server.stop();
+  process.exit(0);
+};
+process.once("SIGINT", () => void shutdown("SIGINT"));
+process.once("SIGTERM", () => void shutdown("SIGTERM"));
