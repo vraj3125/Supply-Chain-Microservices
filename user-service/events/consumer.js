@@ -1,80 +1,82 @@
 import amqplib from "amqplib";
 
-// export const startConsumer = async (handlers) => {
-//   try {
-//     const conn = await amqplib.connect(process.env.RABBITMQ_URL);
-//     const ch = await conn.createChannel();
-
-//     // Global exchange for all services
-//     await ch.assertExchange("microservices", "topic", { durable: true });
-
-//     // Create queue per service
-//     const q = await ch.assertQueue(process.env.SERVICE_QUEUE, { durable: true });
-
-//     // Bind service queue to all events it cares about
-//     for (const event of handlers.keys()) {
-//       await ch.bindQueue(q.queue, "microservices", event);
-//     }
-
-//     console.log(`📥 Consumer started for ${process.env.SERVICE_QUEUE}`);
-
-//     ch.consume(q.queue, async (msg) => {
-//       if (!msg) return;
-
-//       const routingKey = msg.fields.routingKey;
-//       const content = JSON.parse(msg.content.toString());
-
-//       console.log("\n📥 EVENT RECEIVED");
-//       console.log("Routing Key:", routingKey);
-//       console.log("Payload:", content);
-
-//       const handler = handlers.get(routingKey);
-//       if (handler) {
-//         await handler(content);
-//       }
-
-//       ch.ack(msg);
-//     });
-//   } catch (err) {
-//     console.error("RabbitMQ Consumer Error:", err);
-//   }
-// };
+const EXCHANGE = "microservices";
+const DEAD_LETTER_EXCHANGE = "microservices.dead";
+const DEAD_LETTER_SUFFIX = ".dead";
 
 export const startConsumer = async (queueName, handlers) => {
   if (!(handlers instanceof Map)) {
-    throw new Error("Handlers must be a Map. Example: new Map([[eventKey, handlerFn]])");
+    throw new Error("Handlers must be a Map of routing keys to handler functions");
   }
+  if (!queueName) throw new Error("A durable SERVICE_QUEUE name is required");
+
+  const connection = await amqplib.connect(process.env.RABBITMQ_URL);
 
   try {
-    const conn = await amqplib.connect(process.env.RABBITMQ_URL);
-    const ch = await conn.createChannel();
+    // Confirm channel ensures a failed message is safely copied to the DLQ
+    // before the original delivery is acknowledged.
+    const channel = await connection.createConfirmChannel();
+    await channel.assertExchange(EXCHANGE, "topic", { durable: true });
+    await channel.assertExchange(DEAD_LETTER_EXCHANGE, "direct", { durable: true });
 
-    await ch.assertExchange("microservices", "topic", { durable: true });
+    const queue = await channel.assertQueue(queueName, { durable: true });
+    const deadLetterQueue = `${queueName}${DEAD_LETTER_SUFFIX}`;
+    await channel.assertQueue(deadLetterQueue, { durable: true });
+    await channel.bindQueue(deadLetterQueue, DEAD_LETTER_EXCHANGE, deadLetterQueue);
 
-    const q = await ch.assertQueue(queueName, { durable: true });
-
-    for (const event of handlers.keys()) {
-      console.log("event in startConsumer:",event);
-      await ch.bindQueue(q.queue, "microservices", event);
+    for (const routingKey of handlers.keys()) {
+      await channel.bindQueue(queue.queue, EXCHANGE, routingKey);
     }
 
-    console.log(`📥 User-Service RabbitMQ Consumer Started → ${queueName}`);
+    await channel.prefetch(10);
+    console.log(`RabbitMQ consumer ready: ${queueName} (DLQ: ${deadLetterQueue})`);
 
-    ch.consume(q.queue, async (msg) => {
-      if (!msg) return;
+    await channel.consume(queue.queue, async (message) => {
+      if (!message) return;
 
-      const routingKey = msg.fields.routingKey;
-      const data = JSON.parse(msg.content.toString());
+      const routingKey = message.fields.routingKey;
+      try {
+        const payload = JSON.parse(message.content.toString());
+        const handler = handlers.get(routingKey);
+        if (!handler) throw new Error(`No handler registered for ${routingKey}`);
 
-      console.log("📥 USER SERVICE RECEIVED →", routingKey, data);
-
-      const handler = handlers.get(routingKey);
-      if (handler) await handler(data);
-
-      ch.ack(msg);
+        await handler(payload);
+        channel.ack(message);
+      } catch (error) {
+        console.error(`Message processing failed [${queueName}] [${routingKey}]:`, error);
+        try {
+          channel.sendToQueue(
+            deadLetterQueue,
+            message.content,
+            {
+              persistent: true,
+              contentType: message.properties.contentType || "application/json",
+              correlationId: message.properties.correlationId,
+              messageId: message.properties.messageId,
+              headers: {
+                ...(message.properties.headers || {}),
+                originalRoutingKey: routingKey,
+                failureReason: String(error?.message || error).slice(0, 500),
+                failedAt: new Date().toISOString()
+              }
+            }
+          );
+          await channel.waitForConfirms();
+          channel.ack(message);
+        } catch (deadLetterError) {
+          // Keep the original unacknowledged if DLQ persistence is uncertain.
+          console.error("Could not persist failed message to DLQ:", deadLetterError);
+          channel.nack(message, false, true);
+        }
+      }
     });
-  } catch (err) {
-    console.error("User-Service Consumer Error:", err);
+
+    connection.on("error", (error) => console.error(`RabbitMQ connection error [${queueName}]:`, error));
+    connection.on("close", () => console.error(`RabbitMQ connection closed [${queueName}]`));
+    return { connection, channel, queueName, deadLetterQueue };
+  } catch (error) {
+    await connection.close().catch(() => {});
+    console.error(`RabbitMQ consumer startup failed [${queueName}]:`, error);
+    throw error;
   }
 };
-
