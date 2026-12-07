@@ -72,6 +72,7 @@ export const startConsumer = async (queueName, handlers) => {
       reconnectTimer.unref?.();
     };
     connection.on("close", scheduleReconnect);
+    channel.on("close", scheduleReconnect);
 
     return { connection, channel, queueName, deadLetterQueue };
   } catch (error) {
