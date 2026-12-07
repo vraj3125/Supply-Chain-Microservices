@@ -252,7 +252,7 @@ The project demonstrates core microservice workflows and selected reliability pa
 ## Reliability and observability
 
 The reliability-focused implementation adds:
-- Transactional Outbox for Order Service lifecycle events, with publisher confirms and exponential retry.
+- Transactional Outbox for Order and Product Service writes, with publisher confirms, mandatory routing checks, and exponential retry.
 - Idempotent order creation using the GraphQL `idempotencyKey`.
 - Inventory reservation with atomic stock decrement, reservation-time pricing, and compensating release on failed order creation.
 - Saga-style inventory release on order cancellation/deletion through RabbitMQ events.
