@@ -1,6 +1,8 @@
+import mongoose from 'mongoose';
+import { randomUUID } from 'node:crypto';
 import { Product } from '../models/Product.js';
+import { OutboxEvent } from '../models/OutboxEvent.js';
 import { uploadImageCloudinary } from '../utils/imageUploader.js'
-import { publishEvent } from "../events/publisher.js";
 import { EVENT_TYPES } from "../events/eventTypes.js";
 import redis from '../config/redis.js';
 
@@ -110,13 +112,30 @@ export const createProduct = async (req, res) => {
       image: imageN.secure_url
     };
 
-    // Create and save the product
-    const product = new Product(productData);
-    await product.save();
+    const session = await mongoose.startSession();
+    let product;
+    try {
+      await session.withTransaction(async () => {
+        [product] = await Product.create([productData], { session });
+        await OutboxEvent.create([{
+          eventId: randomUUID(),
+          aggregateType: "Product",
+          aggregateId: product._id,
+          eventType: EVENT_TYPES.PRODUCT_CREATED,
+          payload: {
+            productId: product._id,
+            supplierId: product.supplier,
+            name: product.name,
+            createdAt: product.createdAt
+          }
+        }], { session });
+      });
+    } finally {
+      await session.endSession();
+    }
 
     await redis.del("products:all");
  
-    await publishEvent(EVENT_TYPES.PRODUCT_CREATED, {
         productId: product._id,
         supplierId: product.supplier,
         name: product.name,
@@ -235,37 +254,43 @@ export const updateProduct = async (req, res) => {
 export const deleteProduct = async (req, res) => {
   try {
     const productId = req.params.id;
-
-    const product = await Product.findById(productId);
-    if (!product) {
-      return res.status(404).json({
-        success: false,
-        message: "Product not found",
+    const session = await mongoose.startSession();
+    let product;
+    try {
+      await session.withTransaction(async () => {
+        product = await Product.findOneAndDelete(
+          { _id: productId, supplier: req.user._id },
+          { session }
+        );
+        if (!product) {
+          const error = new Error("Product not found or not owned by this supplier");
+          error.statusCode = 404;
+          throw error;
+        }
+        await OutboxEvent.create([{
+          eventId: randomUUID(),
+          aggregateType: "Product",
+          aggregateId: product._id,
+          eventType: EVENT_TYPES.PRODUCT_DELETED,
+          payload: { productId: product._id, supplierId: product.supplier }
+        }], { session });
       });
+    } finally {
+      await session.endSession();
     }
-
-    const supplierId = product.supplier;
-
-    await Product.findByIdAndDelete(productId);
 
     await redis.del(`product:${productId}`);
     await redis.del("products:all");
-
-    await publishEvent(EVENT_TYPES.PRODUCT_DELETED, {
-      productId,
-      supplierId
-    });
-
     return res.status(200).json({
       success: true,
       message: "Product deleted successfully",
-      productId,
+      productId
     });
   } catch (error) {
     console.error("Delete Product Error:", error);
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       success: false,
-      message: error.message,
+      message: error.message
     });
   }
 };
