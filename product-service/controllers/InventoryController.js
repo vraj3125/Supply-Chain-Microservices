@@ -58,7 +58,22 @@ export const reserveInventory = async (req, res) => {
     });
     return res.status(200).json({ success: true, reservation: result });
   } catch (error) {
-    const status = error.message.includes("unavailable") ? 409 :
+    if (error.code === 11000) {
+      const existing = await InventoryReservation.findOne({ reservationId }).catch(() => null);
+      if (existing && existing.status === "reserved" &&
+          String(existing.productId) === String(productId) &&
+          String(existing.supplierId) === String(supplierId) &&
+          existing.orderKey === orderKey && existing.quantity === quantity) {
+        return res.status(200).json({
+          success: true,
+          reservation: {
+            reservationId, productId, supplierId, quantity,
+            name: existing.reservedName, price: existing.reservedPrice
+          }
+        });
+      }
+    }
+    const status = String(error.message || "").includes("unavailable") ? 409 :
       error.code === 11000 ? 409 : 400;
     return res.status(status).json({ success: false, message: error.message });
   } finally {
