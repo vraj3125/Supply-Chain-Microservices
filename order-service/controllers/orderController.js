@@ -168,12 +168,15 @@ export const updateOrderController = async (id, input) => {
       await order.save({ session });
       await OutboxEvent.create([makeOutboxRecord({
         aggregateId: order._id,
-        eventType: EVENT_TYPES.ORDER_UPDATED,
+        eventType: order.status === "cancelled" ? EVENT_TYPES.ORDER_CANCELLED : EVENT_TYPES.ORDER_UPDATED,
         payload: {
           orderId: order._id,
           userId: order.customer.customerId,
           status: order.status,
-          deliveryStatus: order.deliveryStatus
+          deliveryStatus: order.deliveryStatus,
+          reservations: order.status === "cancelled"
+            ? order.items.map(item => item.reservationId).filter(Boolean)
+            : []
         }
       })], { session });
     });
