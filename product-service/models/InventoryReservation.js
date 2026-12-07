@@ -6,6 +6,8 @@ const reservationSchema = new mongoose.Schema({
   productId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
   supplierId: { type: mongoose.Schema.Types.ObjectId, required: true },
   quantity: { type: Number, required: true, min: 1 },
+  reservedName: { type: String, required: true },
+  reservedPrice: { type: Number, required: true, min: 0 },
   status: { type: String, enum: ["reserved", "released"], default: "reserved", index: true }
 }, { timestamps: true });
 
