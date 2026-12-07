@@ -121,6 +121,41 @@ jobs:
             fi
             curl --fail --silent "http://localhost:$port/metrics" | grep -q "http_requests_total"
           done
+      - name: Verify inventory reservation idempotency and compensation
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose exec -T mongo mongosh --quiet --eval '
+            db.getSiblingDB("product-service").products.insertOne({
+              _id: ObjectId("650000000000000000000001"),
+              name: "CI Product",
+              category: "Vegetables",
+              price: 12.5,
+              unit: "kg",
+              stock: 10,
+              minOrderQty: 1,
+              expiryDate: new Date(Date.now() + 86400000),
+              origin: "CI",
+              supplier: ObjectId("650000000000000000000002"),
+              isExpired: false
+            });
+          '
+          token="$(grep '^INTERNAL_SERVICE_TOKEN=' .env | cut -d= -f2-)"
+          reserve='{"reservationId":"ci-order-1:0","orderKey":"ci-order-1","productId":"650000000000000000000001","supplierId":"650000000000000000000002","quantity":3}'
+          for attempt in 1 2; do
+            curl --fail --silent --show-error -X POST http://localhost:3003/internal/reservations/reserve \
+              -H "Content-Type: application/json" -H "x-internal-service-token: $token" \
+              -d "$reserve" >/dev/null
+          done
+          stock="$(docker compose exec -T mongo mongosh --quiet --eval 'db.getSiblingDB("product-service").products.findOne({_id:ObjectId("650000000000000000000001")}).stock')"
+          test "$stock" = "7"
+          for attempt in 1 2; do
+            curl --fail --silent --show-error -X POST http://localhost:3003/internal/reservations/release \
+              -H "Content-Type: application/json" -H "x-internal-service-token: $token" \
+              -d '{"reservationId":"ci-order-1:0"}' >/dev/null
+          done
+          stock="$(docker compose exec -T mongo mongosh --quiet --eval 'db.getSiblingDB("product-service").products.findOne({_id:ObjectId("650000000000000000000001")}).stock')"
+          test "$stock" = "10"
       - name: Show service status
         if: always()
         run: docker compose ps
