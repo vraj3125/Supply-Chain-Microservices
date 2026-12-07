@@ -143,6 +143,7 @@ export const createOrderController = async (input, user) => {
           orderId: order._id,
           userId: userProfile._id,
           supplierId,
+          supplierIds: [...new Set(reservedItems.map(item => String(item.supplierId)))],
           items: reservedItems,
           reservations,
           totalprice: order.totalprice,
@@ -193,19 +194,19 @@ export const updateOrderController = async (id, input, user) => {
       if (input.status) order.status = input.status;
       if (input.deliveryStatus) order.deliveryStatus = input.deliveryStatus;
       await order.save({ session });
-      await OutboxEvent.create([makeOutboxRecord({
-        aggregateId: order._id,
-        eventType: order.status === "cancelled" ? EVENT_TYPES.ORDER_CANCELLED : EVENT_TYPES.ORDER_UPDATED,
-        payload: {
-          orderId: order._id,
-          userId: order.customer.customerId,
-          status: order.status,
-          deliveryStatus: order.deliveryStatus,
-          reservations: order.status === "cancelled"
-            ? order.items.map(item => item.reservationId).filter(Boolean)
-            : []
-        }
-      })], { session });
+      if (order.status === "cancelled") {
+        await OutboxEvent.create([makeOutboxRecord({
+          aggregateId: order._id,
+          eventType: EVENT_TYPES.ORDER_CANCELLED,
+          payload: {
+            orderId: order._id,
+            userId: order.customer.customerId,
+            status: order.status,
+            deliveryStatus: order.deliveryStatus,
+            reservations: order.items.map(item => item.reservationId).filter(Boolean)
+          }
+        })], { session });
+      }
     });
   } finally {
     await session.endSession();
