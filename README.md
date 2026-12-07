@@ -370,14 +370,5 @@ Do not commit real credentials or production secrets. The exact environment vari
 
 ---
 
-## 17. Interview walkthrough
-
-A concise way to explain the project:
-
-> “I designed a supply-chain platform using independently deployable Node.js microservices. The API Gateway is the client entry point, while User, Supplier, Product, and Order services own separate data domains. REST and GraphQL handle synchronous requests, and RabbitMQ handles asynchronous domain events. Redis improves read performance, while MongoDB remains the source of truth.
->
-> The most interesting distributed workflow is order creation. The Order Service requests inventory reservations from Product Service. Product Service uses an atomic conditional stock update and stores a reservation so duplicate requests do not decrement stock twice. The Order Service then persists the order and an outbox event in one local transaction. A dispatcher publishes that event to RabbitMQ with publisher confirms. If order persistence fails after reservation, the Order Service compensates by releasing the reservation. This is a Saga-style workflow because the two services have independent databases.
->
-> I also use idempotency to handle client retries, dead-letter queues for failed event processing, and a circuit breaker around Product Service routing. The local MongoDB replica set is single-node, so I describe it as transaction-capable development infrastructure rather than high availability.”
 
 For the implementation details and operational notes, see [Reliability Architecture](docs/reliability-architecture.md).
