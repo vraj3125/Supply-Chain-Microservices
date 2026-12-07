@@ -1,29 +1,67 @@
 import amqplib from "amqplib";
 
-let channel = null;
+const EXCHANGE = "microservices";
+let connection;
+let channel;
+let connecting;
 
 export const getChannel = async () => {
   if (channel) return channel;
+  if (connecting) return connecting;
 
-  const connection = await amqplib.connect(process.env.RABBITMQ_URL);
-  channel = await connection.createChannel();
+  connecting = (async () => {
+    const conn = await amqplib.connect(process.env.RABBITMQ_URL);
+    const ch = await conn.createConfirmChannel();
+    await ch.assertExchange(EXCHANGE, "topic", { durable: true });
 
-  // Single global exchange for all services
-  await channel.assertExchange("microservices", "topic", { durable: true });
-  return channel;
+    conn.on("error", (error) => console.error("RabbitMQ connection error:", error));
+    conn.on("close", () => {
+      if (connection === conn) {
+        connection = undefined;
+        channel = undefined;
+      }
+    });
+
+    connection = conn;
+    channel = ch;
+    return ch;
+  })();
+
+  try {
+    return await connecting;
+  } finally {
+    connecting = undefined;
+  }
 };
 
 export const publishEvent = async (routingKey, payload) => {
+  if (!routingKey || typeof payload !== "object" || payload === null) {
+    throw new Error("publishEvent requires a routing key and an event payload");
+  }
+
   const ch = await getChannel();
+  const body = Buffer.from(JSON.stringify(payload));
 
-  ch.publish(
-    "microservices",
-    routingKey,
-    Buffer.from(JSON.stringify(payload)),
-    { persistent: true }
-  );
+  // Publisher confirms ensure the broker accepted the persistent message
+  // before the caller proceeds. The transactional outbox will close the
+  // remaining database-commit/publish dual-write gap.
+  ch.publish(EXCHANGE, routingKey, body, {
+    persistent: true,
+    contentType: "application/json",
+    messageId: payload.eventId,
+    timestamp: Date.now()
+  });
 
-  console.log("\n📤 EVENT SENT");
-  console.log("Routing Key:", routingKey);
-  console.log("Payload:", payload);
+  await ch.waitForConfirms();
+  console.log(`RabbitMQ event confirmed: ${routingKey}`);
+};
+
+export const closePublisher = async () => {
+  const activeChannel = channel;
+  const activeConnection = connection;
+  channel = undefined;
+  connection = undefined;
+
+  if (activeChannel) await activeChannel.close().catch(() => {});
+  if (activeConnection) await activeConnection.close().catch(() => {});
 };
