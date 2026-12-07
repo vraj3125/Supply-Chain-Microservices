@@ -2,17 +2,19 @@ import { Supplier } from "../models/Supplier.js";
 
 // Do not swallow errors: the consumer must be able to dead-letter failed work.
 export const handleOrderCreated = async (event) => {
-  if (!event?.supplierId || !event?.orderId) {
-    throw new Error("orders.created requires supplierId and orderId");
+  if (!event?.orderId) throw new Error("orders.created requires orderId");
+  const supplierIds = event.supplierIds ||
+    (event.supplierId ? [event.supplierId] : []);
+  if (!supplierIds.length) throw new Error("orders.created requires supplierIds");
+
+  for (const supplierId of [...new Set(supplierIds.map(String))]) {
+    const result = await Supplier.findByIdAndUpdate(
+      supplierId,
+      { $addToSet: { orders: event.orderId } },
+      { runValidators: true }
+    );
+    if (!result) throw new Error(`Supplier not found: ${supplierId}`);
   }
-
-  const result = await Supplier.findByIdAndUpdate(
-    event.supplierId,
-    { $addToSet: { orders: event.orderId } },
-    { runValidators: true }
-  );
-
-  if (!result) throw new Error(`Supplier not found: ${event.supplierId}`);
 };
 
 export const handleOrderDeleted = async (event) => {
