@@ -1,3 +1,5 @@
+import "./instrumentation.js";
+import { metricsMiddleware, metricsHandler } from "./observability/metrics.js";
 import express from 'express';
 import expressProxy from 'express-http-proxy';
 import dotenv from 'dotenv';
@@ -5,6 +7,8 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const app = express();
+app.use(metricsMiddleware);
+app.get('/metrics', metricsHandler);
 const port = process.env.PORT || 3000;
 const FAILURE_THRESHOLD = 3;
 const OPEN_INTERVAL_MS = 15_000;
