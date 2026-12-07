@@ -1,10 +1,10 @@
 import { OutboxEvent } from "../models/OutboxEvent.js";
 import { publishEvent } from "./publisher.js";
+import { retryDelayMs } from "./outboxPolicy.js";
 
 const BATCH_SIZE = 25;
 const LOCK_MS = 30_000;
 const POLL_MS = 1_000;
-const MAX_BACKOFF_MS = 5 * 60_000;
 
 let stopped = true;
 let timer;
@@ -37,7 +37,7 @@ const deliver = async (event) => {
     );
   } catch (error) {
     const attempts = (event.attempts || 0) + 1;
-    const delay = Math.min(1_000 * (2 ** Math.min(attempts, 8)), MAX_BACKOFF_MS);
+    const delay = retryDelayMs(attempts);
     await OutboxEvent.updateOne(
       { _id: event._id, status: "processing" },
       {
