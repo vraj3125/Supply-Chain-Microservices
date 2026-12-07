@@ -1,79 +1,62 @@
 import amqplib from "amqplib";
 
-// export const startConsumer = async (handlers) => {
-//   try {
-//     const conn = await amqplib.connect(process.env.RABBITMQ_URL);
-//     const ch = await conn.createChannel();
-
-//     // Global exchange for all services
-//     await ch.assertExchange("microservices", "topic", { durable: true });
-
-//     // Create queue per service
-//     const q = await ch.assertQueue(process.env.SERVICE_QUEUE, { durable: true });
-
-//     // Bind service queue to all events it cares about
-//     for (const event of handlers.keys()) {
-//       await ch.bindQueue(q.queue, "microservices", event);
-//     }
-
-//     console.log(`📥 Consumer started for ${process.env.SERVICE_QUEUE}`);
-
-//     ch.consume(q.queue, async (msg) => {
-//       if (!msg) return;
-
-//       const routingKey = msg.fields.routingKey;
-//       const content = JSON.parse(msg.content.toString());
-
-//       console.log("\n📥 EVENT RECEIVED");
-//       console.log("Routing Key:", routingKey);
-//       console.log("Payload:", content);
-
-//       const handler = handlers.get(routingKey);
-//       if (handler) {
-//         await handler(content);
-//       }
-
-//       ch.ack(msg);
-//     });
-//   } catch (err) {
-//     console.error("RabbitMQ Consumer Error:", err);
-//   }
-// };
+const EXCHANGE = "microservices";
+const DEAD_LETTER_EXCHANGE = "microservices.dead";
 
 export const startConsumer = async (queueName, handlers) => {
-  if (!(handlers instanceof Map)) {
-    throw new Error("Handlers must be a Map. Example: new Map([[eventKey, handlerFn]])");
+  if (!(handlers instanceof Map) || !queueName) {
+    throw new Error("Product Service consumer requires SERVICE_QUEUE and a handler Map");
   }
-
+  const connection = await amqplib.connect(process.env.RABBITMQ_URL);
   try {
-    const conn = await amqplib.connect(process.env.RABBITMQ_URL);
-    const ch = await conn.createChannel();
-
-    await ch.assertExchange("microservices", "topic", { durable: true });
-
-    const q = await ch.assertQueue(queueName, { durable: true });
-
-    for (const event of handlers.keys()) {
-      await ch.bindQueue(q.queue, "microservices", event);
+    const channel = await connection.createConfirmChannel();
+    await channel.assertExchange(EXCHANGE, "topic", { durable: true });
+    await channel.assertExchange(DEAD_LETTER_EXCHANGE, "direct", { durable: true });
+    const queue = await channel.assertQueue(queueName, { durable: true });
+    const deadLetterQueue = `${queueName}.dead`;
+    await channel.assertQueue(deadLetterQueue, { durable: true });
+    await channel.bindQueue(deadLetterQueue, DEAD_LETTER_EXCHANGE, deadLetterQueue);
+    for (const routingKey of handlers.keys()) {
+      await channel.bindQueue(queue.queue, EXCHANGE, routingKey);
     }
+    await channel.prefetch(10);
 
-    console.log(`📥 Producer-Service RabbitMQ Consumer Started → ${queueName}`);
-
-    ch.consume(q.queue, async (msg) => {
-      if (!msg) return;
-
-      const routingKey = msg.fields.routingKey;
-      const data = JSON.parse(msg.content.toString());
-
-      console.log("📥 PRODUCT SERVICE RECEIVED →", routingKey, data);
-
-      const handler = handlers.get(routingKey);
-      if (handler) await handler(data);
-
-      ch.ack(msg);
+    await channel.consume(queue.queue, async (message) => {
+      if (!message) return;
+      const routingKey = message.fields.routingKey;
+      try {
+        const payload = JSON.parse(message.content.toString());
+        const handler = handlers.get(routingKey);
+        if (!handler) throw new Error(`No handler registered for ${routingKey}`);
+        await handler(payload);
+        channel.ack(message);
+      } catch (error) {
+        try {
+          channel.sendToQueue(deadLetterQueue, message.content, {
+            persistent: true,
+            contentType: message.properties.contentType || "application/json",
+            correlationId: message.properties.correlationId,
+            messageId: message.properties.messageId,
+            headers: {
+              ...(message.properties.headers || {}),
+              originalRoutingKey: routingKey,
+              failureReason: String(error?.message || error).slice(0, 500),
+              failedAt: new Date().toISOString()
+            }
+          });
+          await channel.waitForConfirms();
+          channel.ack(message);
+        } catch (publishError) {
+          console.error("Product Service could not persist failed event to DLQ:", publishError);
+          channel.nack(message, false, true);
+        }
+      }
     });
-  } catch (err) {
-    console.error("Product-Service Consumer Error:", err);
+    connection.on("error", (error) => console.error("Product consumer connection error:", error));
+    connection.on("close", () => console.error("Product consumer connection closed"));
+    return { connection, channel, queueName, deadLetterQueue };
+  } catch (error) {
+    await connection.close().catch(() => {});
+    throw error;
   }
 };
-
