@@ -136,12 +136,7 @@ export const createProduct = async (req, res) => {
 
     await redis.del("products:all");
  
-        productId: product._id,
-        supplierId: product.supplier,
-        name: product.name,
-        createdAt: new Date()
-      });
-    
+
     return res.status(201).json({
       success: true,
       message: 'Product created successfully',
