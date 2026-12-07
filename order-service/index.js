@@ -16,6 +16,8 @@ const port = process.env.PORT || 3004;
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
+// Health probes must not require an end-user JWT.
+app.get('/health', (_req, res) => res.status(200).json({ status: 'ok', service: 'order-service' }));
 app.use(authenticateUser);
 
 await connect();
